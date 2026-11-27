@@ -1,0 +1,6 @@
+Modele,MAE_train,RMSE_train,R2_train,MAE_test,RMSE_test,R2_test
+Baseline (moyenne),1.128,1.465,0.0,1.068,1.32,-0.03
+Linear Regression,0.322,0.482,0.892,0.349,0.486,0.86
+Random Forest,0.102,0.176,0.986,0.334,0.495,0.855
+Gradient Boosting,0.221,0.343,0.945,0.317,0.469,0.87
+SVR,0.18,0.309,0.955,0.387,0.543,0.826

@@ -1,0 +1,23 @@
+{
+  "best_model": "Gradient Boosting",
+  "features": [
+    "PT08.S1(CO)",
+    "PT08.S2(NMHC)",
+    "PT08.S3(NOx)",
+    "PT08.S4(NO2)",
+    "PT08.S5(O3)",
+    "T",
+    "RH",
+    "AH",
+    "hour",
+    "dayofweek"
+  ],
+  "target": "CO(GT)",
+  "train_frac": 0.8,
+  "cut_datetime": "2005-01-28 12:00:00",
+  "test_metrics": {
+    "MAE": 0.31740006347844757,
+    "RMSE": 0.4686239539725903,
+    "R2": 0.8701286023670629
+  }
+}
