@@ -31,7 +31,9 @@ Mini-projet du module « Programmation avancée d'IA » (Master 1 IA, Faculté d
 | SVR | 0,387 | 0,543 | 0,826 |
 | Baseline (moyenne) | 1,068 | 1,320 | -0,030 |
 
-Les trois premiers modèles sont très proches : l'écart n'est pas décisif. La variable la plus importante est `PT08.S2(NMHC)`.
+Les trois premiers modèles sont très proches : l'écart n'est pas décisif. Une validation croisée temporelle sur l'entraînement seul donne le même classement. La variable la plus importante est `PT08.S2(NMHC)`.
+
+Par rapport au capteur `PT08.S1` seul (conversion linéaire, RMSE 0,720), le modèle calibré réduit l'erreur de 35 %. Sans l'heure ni le jour, le RMSE monte de 0,469 à 0,516 : l'heure apporte un petit gain, car elle décrit le rythme du trafic.
 
 ## Structure du projet
 
@@ -44,6 +46,7 @@ AirSense/
 │   ├── 01_EDA.ipynb                 exploration et analyse
 │   └── 02_Machine_Learning.ipynb    entraînement, comparaison, explicabilité
 ├── src/
+│   ├── download_data.py             télécharge le jeu UCI dans data/raw/
 │   ├── preprocessing.py             lecture, -200 → NaN, nettoyage
 │   ├── feature_extraction.py        variables de temps, choix des entrées
 │   ├── train.py                     split, entraînement, sauvegarde du meilleur modèle
@@ -63,7 +66,13 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Placer `AirQualityUCI.csv` dans `data/raw/` (séparateur `;`, décimale `,`).
+Le projet a été développé avec Python 3.14 et scikit-learn 1.9.1. Le modèle `best_model.pkl` a été sauvegardé avec cette version : avec une autre version, relancer `python -m src.train` pour le régénérer.
+
+Données : placer `AirQualityUCI.csv` dans `data/raw/` (séparateur `;`, décimale `,`), ou les télécharger avec :
+
+```
+python -m src.download_data
+```
 
 ## Exécution
 
@@ -82,17 +91,19 @@ L'application s'ouvre sur `http://localhost:8501`.
 
 1. **Dashboard** : chiffres clés et graphiques temporels.
 2. **Air Quality Analysis** : corrélations, influence de la météo.
-3. **ML Prediction** : saisie manuelle, upload d'un CSV, exemple de démo. Compare une estimation « brute » (conversion linéaire du seul capteur `PT08.S1`) à l'estimation « calibrée » (modèle complet), avec un intervalle indicatif (± RMSE du test).
+3. **ML Prediction** : saisie manuelle, upload d'un CSV, exemple de démo. Compare une estimation « brute » (conversion linéaire du seul capteur `PT08.S1`) à l'estimation « calibrée » (modèle complet), avec un intervalle indicatif (± RMSE du test). L'app avertit si des valeurs sont absentes (remplacées par la médiane), hors de la plage d'entraînement, ou si une ligne n'a aucun capteur. Pour un fichier uploadé, les métriques de la période de test sont séparées de celles de la période d'entraînement (trop optimistes).
 4. **Model Comparison** : tableau et graphiques des métriques, sur-apprentissage.
-5. **Explainability** : importance des variables, biais par niveau de CO, erreur par mois, limites.
+5. **Explainability** : importance des variables, effet du retrait de certaines entrées (heure, météo), biais par niveau de CO, erreur par mois, limites.
 
 ## Limites
 
 - Données d'une seule ville, sur une seule année : aucune garantie ailleurs.
 - Les capteurs bon marché vieillissent, un modèle figé peut perdre en précision.
-- Le modèle sous-estime les fortes pointes et surestime les très faibles valeurs.
+- Le modèle sous-estime les fortes pointes (biais de -0,39 mg/m³ au-dessus de 4 mg/m³) et surestime les très faibles valeurs.
 - L'intervalle d'erreur affiché est indicatif, pas une garantie statistique.
-- Pas de variable de saison : janvier à avril 2005 n'existent que dans le test.
+- Pas de variable de saison : février 2005 n'existe que dans le test, et mars-avril 2005 ne sont connus que par leurs équivalents de 2004.
+- Une partie du gain vient du rythme quotidien du trafic (variable `hour`), pas seulement de la correction des capteurs.
+- Le meilleur modèle est choisi sur le jeu de test, ce qui donne une estimation un peu optimiste.
 
 ## Technologies
 

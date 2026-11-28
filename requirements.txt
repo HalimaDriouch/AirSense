@@ -3,8 +3,8 @@ numpy
 matplotlib
 seaborn
 plotly
-scikit-learn
 streamlit
 joblib
 jupyter
 openpyxl
+scikit-learn==1.9.1

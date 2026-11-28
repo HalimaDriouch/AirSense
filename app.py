@@ -12,7 +12,7 @@ from sklearn.linear_model import LinearRegression
 from src.evaluate import metrics
 from src.feature_extraction import FEATURES, TARGET
 from src.predict import load_model, predict, prepare_input
-from src.train import chronological_split
+from src.train import chronological_split, get_models
 
 ROOT = Path(__file__).resolve().parent
 DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
@@ -121,6 +121,7 @@ def run_predictions(df):
 
     if TARGET in df.columns:
         out["CO_reel"] = pd.to_numeric(df[TARGET], errors="coerce").replace(-200, np.nan)
+    out["alerte"] = alert_column(X)
     return out
 
 
@@ -143,16 +144,112 @@ def plot_prediction_table(out, title):
     show(fig)
 
 
-def metric_comparison(out):
+def metric_comparison(out, label="Métriques"):
     """MAE/RMSE/R² du brut et du calibré face au CO réel."""
     d = out.dropna(subset=["CO_reel", "CO_brut_S1"])
     if len(d) < 3:
-        st.info("Pas assez de lignes avec un CO réel pour calculer les métriques.")
+        st.info(f"{label} : pas assez de lignes avec un CO réel pour calculer les métriques.")
         return
     m_raw, m_cal = metrics(d["CO_reel"], d["CO_brut_S1"]), metrics(d["CO_reel"], d["CO_calibre"])
     comp = pd.DataFrame({"Brut (S1 seul)": m_raw, "Calibré (modèle)": m_cal}).T.round(3)
-    st.caption(f"Métriques sur {len(d)} lignes ayant un CO réel")
+    st.caption(f"{label} : {len(d)} lignes ayant un CO réel")
     show_df(comp)
+
+
+# ---------- contrôle de la qualité des entrées ----------
+@st.cache_data
+def get_ranges():
+    """Min et max de chaque entrée sur la période d'entraînement."""
+    train, _ = chronological_split(get_data())
+    return train[FEATURES].agg(["min", "max"])
+
+
+def quality_flags(X):
+    """Trois masques : valeur absente, valeur hors plage d'entraînement, ligne sans aucun capteur."""
+    rng = get_ranges()
+    missing = X.isna()
+    out_of_range = (X < rng.loc["min"]) | (X > rng.loc["max"])   # NaN -> False
+    no_sensor = X[SENSORS].isna().all(axis=1)
+    return missing, out_of_range, no_sensor
+
+
+def alert_column(X):
+    """Un court texte par ligne : ce qui cloche dans ses entrées (vide si tout va bien)."""
+    missing, oor, no_sensor = quality_flags(X)
+    texts = []
+    for i in X.index:
+        parts = []
+        if no_sensor[i]:
+            parts.append("aucun capteur : estimation peu fiable")
+        elif missing.loc[i].any():
+            parts.append("valeur absente remplacée par la médiane")
+        if oor.loc[i].any():
+            parts.append("hors plage d'entraînement")
+        texts.append(", ".join(parts))
+    return pd.Series(texts, index=X.index)
+
+
+def show_quality_warnings(df):
+    """Affiche des avertissements clairs si les entrées sont douteuses."""
+    X = prepare_input(df)
+    missing, oor, no_sensor = quality_flags(X)
+    n = len(X)
+    if no_sensor.any():
+        st.warning(f"**{int(no_sensor.sum())} ligne(s) sans aucun capteur** (sur {n}) : "
+                   "le modèle ne voit que des valeurs de remplacement, son estimation n'a "
+                   "aucune valeur. Ces lignes sont exclues des métriques.")
+    partial = missing.any(axis=1) & ~no_sensor
+    if partial.any():
+        cols = ", ".join(missing.columns[missing[partial].any()])
+        st.warning(f"**{int(missing.sum().sum())} valeur(s) absente(s) ou illisible(s)** "
+                   f"remplacée(s) par la médiane de l'entraînement, sur {int(partial.sum())} ligne(s) "
+                   f"(colonnes : {cols}). L'estimation de ces lignes est moins fiable.")
+    if oor.any().any():
+        cols = ", ".join(oor.columns[oor.any()])
+        st.warning(f"**{int(oor.sum().sum())} valeur(s) hors de la plage vue à l'entraînement** "
+                   f"sur {int(oor.any(axis=1).sum())} ligne(s) (colonnes : {cols}). "
+                   "Le modèle n'a jamais vu de telles valeurs : extrapolation peu fiable. "
+                   "Vérifie les unités, une panne de capteur, ou une météo exceptionnelle.")
+
+
+def show_upload_metrics(out):
+    """Métriques d'un fichier uploadé, en séparant la période d'entraînement du reste."""
+    t = out["temps"]
+    if not pd.api.types.is_datetime64_any_dtype(t):
+        metric_comparison(out, "Métriques (fichier sans date : impossible de savoir si certaines "
+                               "lignes datent de l'entraînement)")
+        return
+    n_old = int((t < CUT).sum())
+    if n_old == 0:
+        metric_comparison(out, "Métriques")
+        return
+    st.warning(f"**{n_old} ligne(s) datent de la période d'entraînement** (avant le {CUT:%d/%m/%Y}). "
+               "Le modèle les a déjà vues : les métriques calculées dessus sont **trop optimistes**. "
+               "Cite plutôt celles de la période de test seule.")
+    metric_comparison(out[t >= CUT], "Période de test seule (à citer)")
+    metric_comparison(out, "Toutes les lignes (optimiste, entraînement inclus)")
+
+
+# ---------- quelles entrées comptent ? ----------
+@st.cache_data
+def get_ablation(model_name):
+    """Réentraîne le meilleur modèle avec moins d'entrées et mesure le RMSE sur le test."""
+    train, test = chronological_split(get_data())
+    sensors_only = [f for f in FEATURES if f.startswith("PT08")]
+    sets = {
+        "Les 10 entrées (modèle livré)": FEATURES,
+        "Capteurs seuls (sans météo ni temps)": sensors_only,
+        "Sans l'heure ni le jour": [f for f in FEATURES if f not in ("hour", "dayofweek")],
+        "S2 seul": ["PT08.S2(NMHC)"],
+        "S1 seul": [S1],
+    }
+    rows = []
+    for name, feats in sets.items():
+        pipe = get_models()[model_name].fit(train[feats], train[TARGET])
+        m = metrics(test[TARGET], pipe.predict(test[feats]))
+        rows.append({"Entrées utilisées": name, "RMSE test": round(m["RMSE"], 3),
+                     "R² test": round(m["R2"], 3)})
+    return pd.DataFrame(rows).set_index("Entrées utilisées")
 
 
 # ---------- navigation ----------
@@ -265,6 +362,8 @@ elif page == PAGES[2]:
         if st.button("Estimer le CO"):
             row = pd.DataFrame([values])
             res = run_predictions(row).iloc[0]
+            if res["alerte"]:
+                st.warning(f"Attention : {res['alerte']}.")
             c1, c2 = st.columns(2)
             c1.metric(f"Brut (S1 seul), {UNIT}", f"{res['CO_brut_S1']:.2f}")
             c2.metric(f"Calibré (modèle), {UNIT}", f"{res['CO_calibre']:.2f}")
@@ -273,7 +372,9 @@ elif page == PAGES[2]:
             fig = go.Figure(go.Bar(
                 x=["Brut (S1 seul)", "Calibré (modèle)"],
                 y=[res["CO_brut_S1"], res["CO_calibre"]],
-                error_y=dict(type="data", array=[0, RMSE], visible=True)))
+                error_y=dict(type="data", symmetric=False, array=[0, RMSE],
+                             arrayminus=[0, min(RMSE, float(res["CO_calibre"]))],
+                             visible=True)))
             fig.update_layout(yaxis_title=f"CO ({UNIT})", height=320)
             show(fig)
 
@@ -291,9 +392,10 @@ elif page == PAGES[2]:
                 st.error(f"Impossible de traiter ce fichier : {e}")
             else:
                 st.success(f"{len(out)} lignes traitées.")
+                show_quality_warnings(df_up)
                 plot_prediction_table(out, "Brut vs calibré")
                 if "CO_reel" in out:
-                    metric_comparison(out)
+                    show_upload_metrics(out)
                 shown = out.head(200).copy()
                 num = shown.select_dtypes("number").columns
                 shown[num] = shown[num].round(3)
@@ -385,6 +487,18 @@ else:
     st.caption("Attention : des variables très corrélées entre elles (les capteurs PT08) "
                "se partagent le crédit. Une valeur proche de 0 ou négative signifie "
                "« pas d'effet détectable ».")
+
+    st.subheader("Quelles entrées comptent vraiment ?")
+    st.write("On réentraîne le même modèle avec moins d'entrées. Plus le RMSE monte, "
+             "plus ce qu'on a retiré servait.")
+    with st.spinner("Réentraînement du modèle avec moins d'entrées (quelques secondes)…"):
+        abl = get_ablation(meta["best_model"])
+    show_df(abl)
+    st.info("**L'heure aide un peu le modèle, mais ce n'est pas une mesure de pollution.** "
+            "Elle décrit le rythme du trafic (pointes du matin et du soir). Une partie du gain "
+            "vient donc de ce motif quotidien, et pas seulement de la correction des capteurs. "
+            "Ces écarts viennent d'un seul découpage train/test : ils donnent un ordre de "
+            "grandeur, pas une preuve.")
 
     test = get_test_predictions()
     test = test.assign(erreur=test["calibre"] - test[TARGET])
