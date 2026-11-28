@@ -1,6 +1,6 @@
 # AirSense — Intelligent Air Quality Monitoring & Prediction System
 
-Mini-projet du module « Analyse de données d'actualité » (Master 1 IA, Faculté des Sciences Semlalia, Université Cadi Ayyad).
+Mini-projet du module « Programmation avancée d'IA » (Master 1 IA, Faculté des Sciences Semlalia, Université Cadi Ayyad).
 
 **Idée.** Les capteurs de pollution bon marché mesurent mal. AirSense apprend, par machine learning, à **calibrer** leurs mesures pour estimer la vraie concentration de CO, mesurée par un analyseur de référence certifié.
 
